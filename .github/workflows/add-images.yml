@@ -54,9 +54,10 @@ jobs:
               for q in qs:
                   if len(q)>=2 and q not in out: out.append(q)
               return out
-          CARD=re.compile(r'(<div class="pic"[^>]*>)([^<]*)(</div>.*?<h3[^>]*>)([^<]+)(</h3>.*?<a[^>]+href="([^"]+)")',re.S)
-          SLIDE=re.compile(r'(<div class="slide[^"]*"[^>]*>.*?<h2[^>]*>)([^<]+)(</h2>.*?</a>)(\s*</div>)',re.S)
+          CARD=re.compile(r'(<div class="pic[^"]*"[^>]*>)([^<]*)(</div>.*?<h3[^>]*>)([^<]+)(</h3>.*?<a[^>]+href="([^"]+)")',re.S)
+          SLIDE=re.compile(r'(<div class="slide[^"]*"[^>]*>.*?<h2[^>]*>)(.*?)(</h2>.*?</a>)(\s*</div>)',re.S)
           SLIDE_Q={'駄菓子':'駄菓子 詰め合わせ 100点 セット','ネピア':'ネピア ティッシュ 200組 5箱','アタック':'アタックZERO 洗濯洗剤','魚沼':'魚沼産コシヒカリ 5kg','まとめ買い':'ティッシュ まとめ買い セット','セットでお得':'洗濯洗剤 まとめ買い セット'}
+          def strip_tags(s): return html.unescape(re.sub(r'<[^>]+>','',s)).strip()
           files=sorted(Path('.').glob('*.html'))
           texts={f:f.read_text(encoding='utf-8') for f in files}
           jobs={}
@@ -64,7 +65,7 @@ jobs:
               for m in CARD.finditer(t):
                   name=html.unescape(m.group(4)); jobs[(name,m.group(6))]=queries_for(name,m.group(6))
           for m in SLIDE.finditer(texts.get(Path('index.html'),'')):
-              name=html.unescape(m.group(2))
+              name=strip_tags(m.group(2))
               q=next((v for k,v in SLIDE_Q.items() if k in name),clean(name))
               jobs[('SLIDE:'+name,'')]=[q,' '.join(q.split()[:2])]
           print('JOBS',len(jobs),flush=True)
@@ -97,7 +98,7 @@ jobs:
               t2=CARD.sub(repl,t)
               if f.name=='index.html':
                   def srepl(m):
-                      name=html.unescape(m.group(2)); img=results.get(('SLIDE:'+name,''))
+                      name=strip_tags(m.group(2)); img=results.get(('SLIDE:'+name,''))
                       if not img or 'slide-img' in m.group(0): return m.group(0)
                       total[0]+=1
                       return m.group(1)+m.group(2)+m.group(3)+'<img class="slide-img" src="'+img+'" alt="'+html.escape(name,quote=True)+'" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">'+m.group(4)
