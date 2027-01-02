@@ -1,0 +1,119 @@
+name: add-rakuten-images
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch Rakuten product images and update cards
+        run: |
+          python3 - <<'PY'
+          import re, html, json, sys, time
+          from pathlib import Path
+          from urllib.parse import quote, urlparse, parse_qs
+          from urllib.request import Request, urlopen
+          from concurrent.futures import ThreadPoolExecutor, as_completed
+          UA={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36','Accept-Language':'ja,en;q=0.8','Accept':'text/html,application/xhtml+xml'}
+          IMG=re.compile(r"https://thumbnail\.image\.rakuten\.co\.jp/@0_mall/[^\"'<>\s\\]+?\.(?:jpg|jpeg|png|gif)",re.I)
+          def fetch(url):
+              for a in range(2):
+                  try:
+                      with urlopen(Request(url,headers=UA),timeout=25) as r:
+                          return r.read().decode('utf-8','ignore')
+                  except Exception as e:
+                      print('FETCH-ERR',url[:120],e,flush=True); time.sleep(2+a*3)
+              return ''
+          def pick(page):
+              if not page: return None
+              page=page.replace('\\/','/').replace('&amp;','&')
+              for phrase in ['一致する商品はありません','該当する商品はありません','商品が見つかりませんでした']:
+                  if phrase in page: return None
+              urls=[]
+              for u in IMG.findall(page):
+                  if 'cabinet' in u and 'noimage' not in u.lower() and u not in urls: urls.append(u)
+              if not urls: return None
+              return urls[0].split('?')[0]+'?_ex=400x400'
+          def search(q):
+              img=pick(fetch('https://search.rakuten.co.jp/search/mall/'+quote(q)+'/'))
+              if img: return img
+              return pick(fetch('https://www.bing.com/search?q='+quote(q+' site:item.rakuten.co.jp')))
+          def clean(name):
+              s=re.sub(r'【[^】]*】',' ',name); s=re.sub(r'\[[^\]]*\]',' ',s)
+              return re.sub(r'\s+',' ',s).strip()[:70]
+          def queries_for(name,href):
+              c=clean(name); qs=[c,' '.join(c.split()[:3])]
+              pc=parse_qs(urlparse(html.unescape(href)).query).get('pc',[''])[0]
+              code=pc.rstrip('/').split('/')[-1] if pc else ''
+              if code.isdigit() and len(code)>=8: qs.append(code)
+              qs.append(' '.join(c.split()[:2]))
+              out=[]
+              for q in qs:
+                  if len(q)>=2 and q not in out: out.append(q)
+              return out
+          CARD=re.compile(r'(<div class="pic">)([^<]*)(</div>\s*<h3>)([^<]+)(</h3>.*?<a[^>]+href="([^"]+)")',re.S)
+          SLIDE=re.compile(r'(<a class="slide" href="[^"]+">.*?<h3>)([^<]+)(</h3>.*?)(</a>)',re.S)
+          SLIDE_Q={'駄菓子':'駄菓子 詰め合わせ 100点 セット','ネピア':'ネピア ティッシュ 200組 5箱','アタック':'アタックZERO 洗濯洗剤','魚沼':'魚沼産コシヒカリ 5kg','まとめ買い':'ティッシュ まとめ買い セット','セットでお得':'洗濯洗剤 まとめ買い セット'}
+          files=sorted(Path('.').glob('*.html'))
+          texts={f:f.read_text(encoding='utf-8') for f in files}
+          jobs={}
+          for f,t in texts.items():
+              for m in CARD.finditer(t):
+                  name=html.unescape(m.group(4)); jobs[(name,m.group(6))]=queries_for(name,m.group(6))
+          for m in SLIDE.finditer(texts.get(Path('index.html'),'')):
+              name=html.unescape(m.group(2))
+              q=next((v for k,v in SLIDE_Q.items() if k in name),clean(name))
+              jobs[('SLIDE:'+name,'')]=[q,' '.join(q.split()[:2])]
+          print('JOBS',len(jobs),flush=True)
+          def work(item):
+              key,qs=item
+              for q in qs:
+                  img=search(q)
+                  if img: return key,img,q
+              return key,None,qs[0] if qs else ''
+          results={}; done=0
+          with ThreadPoolExecutor(max_workers=6) as ex:
+              futs=[ex.submit(work,it) for it in jobs.items()]
+              for fu in as_completed(futs):
+                  key,img,q=fu.result(); done+=1
+                  if img: results[key]=img
+                  print(done,'/',len(jobs),'OK' if img else 'MISS',key[0][:50],'|',q[:50],flush=True)
+          print('FOUND',len(results),'MISSING',len(jobs)-len(results),flush=True)
+          for k in jobs:
+              if k not in results: print('MISSING:',k[0],flush=True)
+          if len(results)<180:
+              print('TOO FEW - not writing'); sys.exit(1)
+          total=[0]
+          for f,t in texts.items():
+              def repl(m):
+                  name=html.unescape(m.group(4)); img=results.get((name,m.group(6)))
+                  if not img: return m.group(0)
+                  total[0]+=1
+                  return m.group(1)+'<img src="'+img+'" alt="'+html.escape(name,quote=True)+'" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()"><span aria-hidden="true">'+m.group(2)+'</span>'+m.group(3)+m.group(4)+m.group(5)
+              t2=CARD.sub(repl,t)
+              if f.name=='index.html':
+                  def srepl(m):
+                      name=html.unescape(m.group(2)); img=results.get(('SLIDE:'+name,''))
+                      if not img or 'slide-img' in m.group(0): return m.group(0)
+                      total[0]+=1
+                      return m.group(1)+m.group(2)+m.group(3)+'<img class="slide-img" src="'+img+'" alt="'+html.escape(name,quote=True)+'" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">'+m.group(4)
+                  t2=SLIDE.sub(srepl,t2)
+              if t2!=t: f.write_text(t2,encoding='utf-8'); print('UPDATED',f.name,flush=True)
+          css=Path('style.css'); s=css.read_text(encoding='utf-8')
+          if '.pic img' not in s:
+              s+='\n.pic{position:relative;overflow:hidden;background:#fff}.pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff}.slide{position:relative;overflow:hidden;padding-right:134px}.slide-img{position:absolute;right:14px;top:50%;transform:translateY(-50%);width:104px;height:104px;object-fit:contain;background:#fff;border-radius:14px}@media(max-width:560px){.slide{padding-right:112px}.slide-img{width:86px;height:86px;right:10px}}\n'
+              css.write_text(s,encoding='utf-8')
+          Path('images-map.json').write_text(json.dumps({k[0]:v for k,v in results.items()},ensure_ascii=False,indent=1),encoding='utf-8')
+          print('IMAGES INSERTED',total[0],flush=True)
+          PY
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --stat
+          git commit -m "全商品カードに楽天商品画像を追加" || echo "no changes"
+          git push
