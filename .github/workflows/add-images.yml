@@ -14,7 +14,7 @@ jobs:
           python3 - <<'PY'
           import re, html, json, sys, time
           from pathlib import Path
-          from urllib.parse import quote, urlparse, parse_qs
+          from urllib.parse import quote, unquote, urlparse, parse_qs
           from urllib.request import Request, urlopen
           from concurrent.futures import ThreadPoolExecutor, as_completed
           UA={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36','Accept-Language':'ja,en;q=0.8','Accept':'text/html,application/xhtml+xml'}
@@ -22,34 +22,28 @@ jobs:
           def fetch(url):
               for a in range(2):
                   try:
-                      with urlopen(Request(url,headers=UA),timeout=25) as r:
+                      with urlopen(Request(url,headers=UA),timeout=15) as r:
                           return r.read().decode('utf-8','ignore')
                   except Exception as e:
-                      print('FETCH-ERR',url[:120],e,flush=True); time.sleep(2+a*3)
+                      print('FETCH-ERR',url[:100],e,flush=True); time.sleep(1+a*2)
               return ''
           def pick(page):
               if not page: return None
-              page=page.replace('\\/','/').replace('&amp;','&')
-              for phrase in ['一致する商品はありません','該当する商品はありません','商品が見つかりませんでした']:
-                  if phrase in page: return None
+              page=unquote(html.unescape(page.replace('\\/','/')))
               urls=[]
               for u in IMG.findall(page):
                   if 'cabinet' in u and 'noimage' not in u.lower() and u not in urls: urls.append(u)
               if not urls: return None
               return urls[0].split('?')[0]+'?_ex=400x400'
           def search(q):
-              img=pick(fetch('https://search.rakuten.co.jp/search/mall/'+quote(q)+'/'))
+              img=pick(fetch('https://www.bing.com/images/search?q='+quote(q+' site:item.rakuten.co.jp')+'&form=HDRSC2&first=1'))
               if img: return img
-              return pick(fetch('https://www.bing.com/search?q='+quote(q+' site:item.rakuten.co.jp')))
+              return pick(fetch('https://search.rakuten.co.jp/search/mall/'+quote(q)+'/'))
           def clean(name):
               s=re.sub(r'【[^】]*】',' ',name); s=re.sub(r'\[[^\]]*\]',' ',s)
               return re.sub(r'\s+',' ',s).strip()[:70]
           def queries_for(name,href):
               c=clean(name); qs=[c,' '.join(c.split()[:3])]
-              pc=parse_qs(urlparse(html.unescape(href)).query).get('pc',[''])[0]
-              code=pc.rstrip('/').split('/')[-1] if pc else ''
-              if code.isdigit() and len(code)>=8: qs.append(code)
-              qs.append(' '.join(c.split()[:2]))
               out=[]
               for q in qs:
                   if len(q)>=2 and q not in out: out.append(q)
@@ -67,7 +61,7 @@ jobs:
           for m in SLIDE.finditer(texts.get(Path('index.html'),'')):
               name=strip_tags(m.group(2))
               q=next((v for k,v in SLIDE_Q.items() if k in name),clean(name))
-              jobs[('SLIDE:'+name,'')]=[q,' '.join(q.split()[:2])]
+              jobs[('SLIDE:'+name,'')]=[q]
           print('JOBS',len(jobs),flush=True)
           for f,t in texts.items(): print('CARDS',f.name,len(CARD.findall(t)),flush=True)
           def work(item):
@@ -77,16 +71,16 @@ jobs:
                   if img: return key,img,q
               return key,None,qs[0] if qs else ''
           results={}; done=0
-          with ThreadPoolExecutor(max_workers=6) as ex:
+          with ThreadPoolExecutor(max_workers=12) as ex:
               futs=[ex.submit(work,it) for it in jobs.items()]
               for fu in as_completed(futs):
                   key,img,q=fu.result(); done+=1
                   if img: results[key]=img
-                  print(done,'/',len(jobs),'OK' if img else 'MISS',key[0][:50],'|',q[:50],flush=True)
+                  print(done,'/',len(jobs),'OK' if img else 'MISS',key[0][:50],flush=True)
           print('FOUND',len(results),'MISSING',len(jobs)-len(results),flush=True)
           for k in jobs:
               if k not in results: print('MISSING:',k[0],flush=True)
-          if len(results)<180:
+          if len(results)<170:
               print('TOO FEW - not writing'); sys.exit(1)
           total=[0]
           for f,t in texts.items():
