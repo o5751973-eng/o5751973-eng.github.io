@@ -54,8 +54,8 @@ jobs:
               for q in qs:
                   if len(q)>=2 and q not in out: out.append(q)
               return out
-          CARD=re.compile(r'(<div class="pic">)([^<]*)(</div>\s*<h3>)([^<]+)(</h3>.*?<a[^>]+href="([^"]+)")',re.S)
-          SLIDE=re.compile(r'(<a class="slide" href="[^"]+">.*?<h3>)([^<]+)(</h3>.*?)(</a>)',re.S)
+          CARD=re.compile(r'(<div class="pic"[^>]*>)([^<]*)(</div>.*?<h3[^>]*>)([^<]+)(</h3>.*?<a[^>]+href="([^"]+)")',re.S)
+          SLIDE=re.compile(r'(<div class="slide[^"]*"[^>]*>.*?<h2[^>]*>)([^<]+)(</h2>.*?</a>)(\s*</div>)',re.S)
           SLIDE_Q={'駄菓子':'駄菓子 詰め合わせ 100点 セット','ネピア':'ネピア ティッシュ 200組 5箱','アタック':'アタックZERO 洗濯洗剤','魚沼':'魚沼産コシヒカリ 5kg','まとめ買い':'ティッシュ まとめ買い セット','セットでお得':'洗濯洗剤 まとめ買い セット'}
           files=sorted(Path('.').glob('*.html'))
           texts={f:f.read_text(encoding='utf-8') for f in files}
@@ -68,6 +68,7 @@ jobs:
               q=next((v for k,v in SLIDE_Q.items() if k in name),clean(name))
               jobs[('SLIDE:'+name,'')]=[q,' '.join(q.split()[:2])]
           print('JOBS',len(jobs),flush=True)
+          for f,t in texts.items(): print('CARDS',f.name,len(CARD.findall(t)),flush=True)
           def work(item):
               key,qs=item
               for q in qs:
